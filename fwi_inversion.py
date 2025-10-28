@@ -1,5 +1,4 @@
-# 4. FWI 反演逻辑 (fwi_inversion.py)
-# 包含梯度计算和模型更新
+# (新) 增加了 TV 正则化梯度和 Adam 优化器
 
 import config as cfg
 import numpy as np
@@ -14,50 +13,59 @@ def calculate_objective(residuals_sketched):
     obj = 0.5 * xp.linalg.norm(residuals_sketched)**2
     return obj
 
-def calculate_gradient(forward_snapshots, adjoint_snapshots):
+def _compute_tv_gradient(v_model, epsilon=1e-8):
     """
-    计算 FWI 梯度 (互相关)
-    这是反演的核心步骤。
-    forward_snapshots: (n_snaps, nz, nx, n_supershots)
-    adjoint_snapshots: (n_snaps, nz, nx, n_supershots)
+    (新) 计算 TV (Total Variation) 梯度的各项异性版本 (清单 4)
+    g_tv = div( grad(v) / |grad(v)| )
+    """
+    nz, nx = v_model.shape
+    grad_tv = xp.zeros_like(v_model)
     
-    梯度公式: grad = - (2/v^3) * sum(u_tt * v)
-    这里我们使用 u_tt (波场二阶时间导)
+    # 边界填充 (使用 'edge' 模式，即复制边缘)
+    v_padded = xp.pad(v_model, 1, 'edge')
     
-    简化：很多实现使用 grad = sum(u * v_tt) 或 sum(u_tt * v)
-    最简单的互相关是: grad = sum(u * v)
+    # z-方向差分 (前向差分)
+    diff_z = v_padded[1:-1, 1:-1] - v_padded[:-2, 1:-1] # (v_i - v_i-1)
+    norm_z = diff_z / (xp.sqrt(diff_z**2 + epsilon) * cfg.DZ)
     
-    论文中 (Eq. 9) 使用波场的时间二阶导数。
-    这里为了简化，我们使用 u_tt 和 v 的互相关。
-    u_tt ≈ (u(t+dt) - 2u(t) + u(t-dt)) / dt^2
+    # x-方向差分 (前向差分)
+    diff_x = v_padded[1:-1, 1:-1] - v_padded[1:-1, :-2] # (v_j - v_j-1)
+    norm_x = diff_x / (xp.sqrt(diff_x**2 + epsilon) * cfg.DX)
+
+    # 计算散度 (Divergence) - (后向差分)
+    # 填充归一化梯度
+    norm_z_padded = xp.pad(norm_z, ((1, 0), (0, 0)), 'constant') # 在 z-顶部 补0
+    norm_x_padded = xp.pad(norm_x, ((0, 0), (1, 0)), 'constant') # 在 x-左侧 补0
+
+    # 散度
+    div_z = (norm_z_padded[1:, :] - norm_z_padded[:-1, :]) / cfg.DZ
+    div_x = (norm_x_padded[:, 1:] - norm_x_padded[:, :-1]) / cfg.DX
     
-    由于我们只保存了快照，精确计算 u_tt 很困难。
-    我们将使用一个近似：对快照进行时间上的二阶差分。
+    # TV 梯度是负散度
+    grad_tv = -(div_z + div_x)
     
-    或者，更简单（但不完全准确）的成像条件：
-    grad = sum_t ( u(t) * v(t) )
-    这对应于 "slowness" (慢度) 参数化的梯度。
-    
-    为了转换为 "velocity" (速度) 参数化：
-    grad_v = - (2 / v^3) * grad_slowness
-    
-    这里我们先计算 grad_slowness
+    return grad_tv
+
+
+def calculate_gradient(forward_snapshots, adjoint_snapshots, v_model, reg_weight_tv):
+    """
+    (新) 计算 FWI 梯度 (互相关) + TV 正则化项
+    v_model: 当前速度模型 (用于计算 TV 梯度)
+    reg_weight_tv: TV 正则化权重
     """
     n_snaps, nz, nx, n_supershots = forward_snapshots.shape
     
-    # 梯度 (慢度)
+    # --- 1. 计算 L2 数据项梯度 (慢度) ---
     grad_s = xp.zeros((nz, nx), dtype=xp.float32)
     
     if n_snaps < 3:
         print("错误: 快照数量太少，无法计算时间导数。")
         return grad_s
 
-    # 遍历超级震源 (在 GPU 上并行)
-    # (nz, nx, n_supershots)
+    # 互相关成像条件
     grad_s_per_shot = xp.zeros((nz, nx, n_supershots), dtype=xp.float32)
     
     # u_tt (波场二阶时间导数) 的近似
-    # (n_snaps-2, nz, nx, n_supershots)
     dt_snap = cfg.DT * cfg.NT_SNAPSHOT
     dt_snap_sq_inv = 1.0 / (dt_snap**2)
     
@@ -75,46 +83,66 @@ def calculate_gradient(forward_snapshots, adjoint_snapshots):
     # 累加所有超级震源的梯度
     grad_s = xp.sum(grad_s_per_shot, axis=2)
     
-    return grad_s
-
-def apply_gradient(v_current_xp, grad_s_xp, learning_rate):
-    """
-    应用梯度更新速度模型
-    v_current_xp: 当前速度 (GPU array)
-    grad_s_xp: 慢度梯度 (GPU array)
-    """
+    # --- 2. (新) 梯度转换和正则化 ---
     
-    # 1. 转换梯度：从 慢度 (s) 到 速度 (v)
+    # 2a. 转换 L2 梯度：从 慢度 (s) 到 速度 (v) (清单 2)
     # grad_v = grad_s * (-2 / v^3)
-    grad_v = grad_s_xp * (-2.0 / (v_current_xp**3))
+    grad_v_l2 = grad_s * (-2.0 / (v_model**3))
     
-    # 2. 梯度预处理 (可选，但重要)
-    # 例如：深度缩放、平滑
-    # 这里我们只做一个简单的裁剪，防止梯度爆炸
-    grad_norm = xp.linalg.norm(grad_v)
-    if grad_norm > 1e10: # 裁剪阈值 (需要调参)
-        grad_v = grad_v / grad_norm * 1e10
-        
-    # 3. 更新模型 (梯度下降)
-    # v_new = v_old - lr * grad_v
-    v_new = v_current_xp - learning_rate * grad_v
+    # 2b. 计算 TV 正则化梯度 (清单 3, 4)
+    grad_v_tv = _compute_tv_gradient(v_model)
     
-    # 4. 约束 (例如，最小/最大速度)
-    v_new = xp.clip(v_new, 1500.0, 5500.0) # 假设Marmousi的速度范围
+    # 2c. 组合梯度
+    # 总梯度 = 数据梯度 + 正则化梯度
+    total_grad_v = grad_v_l2 + reg_weight_tv * grad_v_tv
     
-    return v_new
+    return total_grad_v
+
+def adam_step(grad_v, v_model, optim_state, learning_rate, beta1, beta2, epsilon=1e-8):
+    """
+    (新) 执行一步 Adam 优化 (清单 4)
+    grad_v: 组合后的总梯度
+    v_model: 当前速度模型
+    optim_state: 包含 {t, m, v} 的字典 (Adam 状态)
+    """
+    
+    optim_state['t'] += 1
+    t = optim_state['t']
+    
+    m = optim_state['m']
+    v = optim_state['v']
+    
+    # 更新一阶和二阶矩估计
+    m = beta1 * m + (1.0 - beta1) * grad_v
+    v = beta2 * v + (1.0 - beta2) * (grad_v**2)
+    
+    # 偏差修正
+    m_hat = m / (1.0 - beta1**t)
+    v_hat = v / (1.0 - beta2**t)
+    
+    # 更新模型
+    v_new = v_model - learning_rate * m_hat / (xp.sqrt(v_hat) + epsilon)
+    
+    # (新) 物理约束 (清单 4)
+    v_new = xp.clip(v_new, 1500.0, 5500.0) # 速度上下限
+    
+    optim_state['m'] = m
+    optim_state['v'] = v
+    
+    return v_new, optim_state
+
 
 def create_sketching_matrix(n_sources, n_supershots):
     """
-    创建随机草图矩阵 S
-    论文中 (Eq. 3) 提到了多种方式:
-    1. 随机 +1/-1 (Rademacher)
-    2. 高斯分布
-    3. 子采样 (Subsampling)
-    
-    这里我们使用最简单的 Rademacher (+1/-1)
+    创建随机草图矩阵 S (清单 3)
+    使用 Rademacher (+1/-1)
     """
-    # (n_sources, n_supershots)
     S = xp.random.choice(xp.array([-1.0, 1.0], dtype=xp.float32), 
                         size=(n_sources, n_supershots))
+    
+    # (注: 如清单3所述，可在此处添加 L2 规范化，
+    # 但 Rademacher 矩阵通常 E[SS^T] 约等于 I，故此处简化)
+    # S_norm = xp.linalg.norm(S, axis=0, keepdims=True)
+    # S = S / (S_norm + 1e-8)
+    
     return S

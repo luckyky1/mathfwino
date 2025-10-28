@@ -1,6 +1,3 @@
-# 3. 波动方程求解器 (wave_solver_gpu.py)
-# 使用 CuPy (GPU) 或 NumPy (CPU) 进行 FDTD 模拟
-
 import config as cfg
 import numpy as np
 from config import xp # 动态导入 cupy 或 numpy
@@ -123,10 +120,10 @@ class AcousticSolver:
 
             # 注入震源
             if is_sketched:
-                # 注入 "超级震源" (草图震源)
-                # sources_sketched[it, :] 是 (n_supershots,) 向量
-                # 我们需要将其广播到所有震源位置
-                # 假设所有震源共享相同的草图权重 (论文中的做法)
+                # (新) 注入 "超级震源" (草图震源)
+                # 这种实现方式 (Eq 6) 意味着 S 矩阵被应用到了 F(m) 上
+                # F_s = F(m) * S
+                # p_next[z, x, isuper]
                 p_next[self.source_locs[:, 0], self.source_locs[:, 1], :] += \
                     self.v_sq[self.source_locs[:, 0], self.source_locs[:, 1], xp.newaxis] * \
                     self.dt_sq * sources_sketched[it, :]
@@ -166,8 +163,6 @@ class AcousticSolver:
         lap = xp.zeros((self.nz, self.nx, n_shots), dtype=xp.float32)
         
         # 伴随波场 (用于计算梯度)
-        # (nt, nz, nx, n_shots) - 内存占用巨大!
-        # 同样，这里简化为保存快照
         n_snaps = self.nt // cfg.NT_SNAPSHOT
         adjoint_wavefield = xp.zeros((n_snaps, self.nz, self.nx, n_shots), dtype=xp.float32)
         snap_idx = n_snaps - 1 # 从最后一个快照开始

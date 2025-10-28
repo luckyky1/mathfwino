@@ -94,3 +94,63 @@ g. 更新模型 (速度图):
 - fwi_inversion.py 中的 apply_gradient 将慢度梯度转换为速度梯度，并使用梯度下降法更新 v_current。
 h. 保存:
 - 保存当前迭代的速度模型（velocity_iter_XXX.npy 和 .png）。
+- numpy
+scipy
+matplotlib
+# 你需要根据你的 CUDA 版本安装对应的 cupy
+# 例如: pip install cupy-cuda11x  (针对 CUDA 11.x)
+# 或:   pip install cupy-cuda12x  (针对 CUDA 12.x)
+# 或:   pip install cupy (如果 CUDA toolkit 在你的路径中)
+cupy
+```eof
+```markdown:README.md:README.md
+# (已升级) 稳健的随机源草图 FWI (Robust Randomized Source Sketching FWI)
+
+这个项目是基于论文 `arXiv:2108.03961v1` (Randomized Source Sketching for Full Waveform Inversion) 中核心思想的一个**升级版** Python 实现。
+
+它不仅实现了论文的**核心思想（随机源 Sketching）**，还集成了现代 FWI 框架中用于提高稳健性的**关键技术**，以响应专业用户的需求清单。
+
+## (新) 升级特性
+
+与基础版本相比，此版本包含了以下关键升级：
+
+1.  **多尺度策略 (清单 1, 5):**
+    代码现在采用从低频到高频的**分频段反演** (`config.py` 中的 `FREQ_BANDS`)。这是 FWI 避免陷入周波跳跃（cycle-skipping）局部极小值的最重要策略。
+
+2.  **TV 正则化 (清单 3, 4):**
+    为了抑制由 Sketching 引入的“交叉干扰”（cross-talk）噪声，我们在 `fwi_inversion.py` 中实现了一个**总变差 (TV) 正则化**项 (`_compute_tv_gradient`)。梯度现在是 L2 数据梯度和 TV 模型梯度的加权和。
+
+3.  **Adam 优化器 (清单 4):**
+    我们用更高级的 **Adam 优化器** (`adam_step`) 替换了简单的梯度下降（GD）。Adam 能够自适应地调整每个模型参数的学习率，显著提高了收敛速度和稳定性。
+
+4.  **"反演避罪" (Inverse Crime) (清单 1):**
+    为了使合成实验更接近现实，我们采取了两种“避罪”措施：
+    * 在生成的“观测数据” `d_obs` 中**加入了高斯噪声** (`OBS_NOISE_LEVEL`)。
+    * 在反演时，使用了一个**与生成数据时不同的（平滑过的、带通滤波的）子波** (F0_OBS vs F0_INV)。
+
+## 项目结构 (已更新)
+
+- `config.py`: (已更新) 增加了 `FREQ_BANDS`, `N_ITER_PER_BAND`, `REG_WEIGHT_TV`, `ADAM_LR`, `F0_OBS`, `F0_INV`, `OBS_NOISE_LEVEL` 等新参数。
+- `data_utils.py`: (已更新) 增加了 `get_bandpass_wavelet` 和 `apply_bandpass_filter`，使用 `scipy.signal` 来实现多尺度策略。
+- `wave_solver_gpu.py`: (不变) 核心 FDTD 引擎。
+- `fwi_inversion.py`: (已更新) 实现了 `_compute_tv_gradient` (TV梯度) 和 `adam_step` (Adam优化器)。 `calculate_gradient` 现在会组合 L2 和 TV 梯度。
+- `main.py`: (架构重大更新) 增加了**多尺度外循环**，正确处理了数据的带通滤波，实现了“避罪”措施，并在每次迭代中调用 Adam 优化器。
+
+## 如何运行
+
+1.  **安装依赖**:
+    ```bash
+    pip install -r requirements.txt
+    ```
+    (确保你已根据 CUDA 版本正确安装了 `cupy`，并且 `scipy` 已安装，因为带通滤波器需要它)。
+
+2.  **准备 Marmousi 模型**:
+    获取 `marmousi_model.npy` 文件（或任何 `.npy` 格式的速度模型），将其放在与脚本相同的目录中。
+    确保 `config.py` 中的 `MODEL_PATH`, `NZ`, `NX` 配置与你的模型文件**完全匹配**。
+
+3.  **运行主脚本**:
+    ```bash
+    python main.py
+    ```
+    程序将按顺序遍历 `config.py` 中定义的 `FREQ_BANDS`，并在每个频段内迭代 `N_ITER_PER_BAND` 次。反演结果将保存在 `velocity_band_XX_YYHz.png/.npy` 中。
+`

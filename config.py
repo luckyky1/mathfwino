@@ -1,5 +1,4 @@
-# 1. 配置文件 (config.py)
-# 这个文件包含了所有的模拟和反演参数
+# 增加了多尺度、正则化和 Adam 优化器参数
 
 import numpy as np
 
@@ -18,44 +17,62 @@ except ImportError:
     print("CuPy 导入失败，将使用 CPU (NumPy)。")
 
 # ---------------------------------
-# Marmousi 模型和网格参数
+# 网格和模型参数（适配 Marmousi2 合成条件）
 # ---------------------------------
-MODEL_PATH = 'marmousi_model.npy' # 你需要提供的Marmousi速度模型路径 (m/s)
-SMOOTH_MODEL_PATH = 'initial_model.npy' # 平滑初始模型的保存路径
+MODEL_PATH = 'Marm2D-TrueVp.sgy'            # 真实速度模型路径 (m/s)
+SMOOTH_MODEL_PATH = 'Marm2D-StartVp.sgy'     # 平滑初始模型路径
+SYNTHETIC_DATA_PATH = "/path/to/Marm2D-Synthetic.sgy"
+RUNFILE_KEY_PATH = "/path/to/Marm2D-Runfile.key"   # 若有就填，没有可不写
 
-NZ = 250      # 网格点数 (z方向)
-NX = 400      # 网格点数 (x方向)
-DZ = 10.0     # 网格间距 (m)
-DX = 10.0     # 网格间距 (m)
+NZ = 875        # z 方向网格点数（≈ 3.5 km / 4 m）
+NX = 4250       # x 方向网格点数（≈ 17 km / 4 m）
+DZ = 4.0        # 垂直步长 (m)
+DX = 4.0        # 水平步长 (m)
 
 # ---------------------------------
 # 时间步进参数
 # ---------------------------------
-NT = 2000     # 总时间步数
-DT = 0.001    # 时间步长 (s)
-NT_SNAPSHOT = 50 # 波场快照的保存间隔
+NT = 2000          # 总时间步数
+DT = 0.001         # 时间步长 (s)
+NT_SNAPSHOT = 50   # 波场快照的保存间隔
 
 # ---------------------------------
 # 震源和检波器参数
 # ---------------------------------
-F0 = 10.0         # 震源主频 (Hz)
-N_SOURCES = 40    # 震源总数
-SOURCE_DEPTH_Z = 2   # 震源的z网格索引
-SOURCE_INTERVAL_X = 10 # 震源的x网格间距
-SOURCE_START_X = 5     # 第一个震源的x网格索引
+F0_OBS = 10.0        # 生成观测数据的中心频率 (Hz)
+F0_INV = 8.0         # 用于反演的平滑子波中心频率 (Hz)
 
-N_RECEIVERS = 400   # 检波器数量 (全孔径)
-RECEIVER_DEPTH_Z = 4 # 检波器的z网格索引
-RECEIVER_START_X = 0   # 第一个检波器的x网格索引
+N_SOURCES = 60       # 震源总数
+SOURCE_DEPTH_Z = 10   # 震源深度 (z 索引)
+SOURCE_INTERVAL_X = 70 # 震源 x 方向间距（网格索引）
+SOURCE_START_X = 5     # 第一个震源 x 索引
+
+N_RECEIVERS = 600     # 检波器总数
+RECEIVER_DEPTH_Z = 10 # 检波器深度 (z 索引)
+RECEIVER_START_X = 0  # 第一个检波器 x 索引
 
 # ---------------------------------
 # FWI 反演参数
 # ---------------------------------
-N_ITERATIONS = 10   # FWI 迭代次数
-LEARNING_RATE = 1e8 # 梯度下降学习率 (需要仔细调参)
-N_SUPERSHOTS = 8    # 随机草图的 "超级震源" 数量 (!! 必须小于 N_SOURCES)
+FREQ_BANDS = [
+    (2.0, 5.0),
+    (4.0, 8.0),
+    (7.0, 12.0),
+    (10.0, 15.0)
+]
+N_ITER_PER_BAND = 15  # 每个频段迭代次数
+
+OBS_NOISE_LEVEL = 0.05   # 观测数据噪声水平（相对最大振幅）
+
+N_SUPERSHOTS = 8         # 超源数（源压缩 Sketching）
+
+ADAM_LR = 1.0e2          # Adam 学习率
+ADAM_BETA1 = 0.9
+ADAM_BETA2 = 0.999
+
+REG_WEIGHT_TV = 1e-4     # TV 正则化权重
 
 # ---------------------------------
 # 波动方程边界
 # ---------------------------------
-N_PML = 20  # 吸收边界 (PML) 的层数
+N_PML = 20   # PML 吸收边界层数
