@@ -1,12 +1,10 @@
-# 增加了多尺度、正则化和 Adam 优化器参数
+# config.py
 
 import numpy as np
 
 # ---------------------------------
 # GPU/CPU 设置
 # ---------------------------------
-# 尝试导入 cupy，如果失败则回退到 numpy
-# cupy 用于 GPU 加速，numpy 用于 CPU
 try:
     import cupy as xp
     GPU_ENABLED = True
@@ -17,62 +15,65 @@ except ImportError:
     print("CuPy 导入失败，将使用 CPU (NumPy)。")
 
 # ---------------------------------
-# 网格和模型参数（适配 Marmousi2 合成条件）
+# 路径参数
 # ---------------------------------
-MODEL_PATH = 'Marm2D-TrueVp.sgy'            # 真实速度模型路径 (m/s)
-SMOOTH_MODEL_PATH = 'Marm2D-StartVp.sgy'     # 平滑初始模型路径
-SYNTHETIC_DATA_PATH = "/path/to/Marm2D-Synthetic.sgy"
-RUNFILE_KEY_PATH = "/path/to/Marm2D-Runfile.key"   # 若有就填，没有可不写
+MODEL_PATH           = 'Marm2D-TrueVp.sgy'        # 真实速度模型路径
+SMOOTH_MODEL_PATH    = 'Marm2D-StartVp.sgy'       # 初始模型路径
+SYNTHETIC_DATA_PATH  = 'Marm2D-Synthetic.sgy'    # 合成地震记录路径
+RUNFILE_KEY_PATH     = 'Marm2D-Runfile.key'      # 几何/参数控制文件路径
 
-NZ = 875        # z 方向网格点数（≈ 3.5 km / 4 m）
-NX = 4250       # x 方向网格点数（≈ 17 km / 4 m）
-DZ = 4.0        # 垂直步长 (m)
-DX = 4.0        # 水平步长 (m)
+# ---------------------------------
+# 网格与模型参数（基于 Marm2D 数据集）
+# ---------------------------------
+NX  = 384       # 水平采样点数
+NY  = 1         # 第二方向采样点数（2D 模型）
+NZ  = 136       # 垂直采样点数
+DX  = 24.0      # 水平步长 (m)
+DZ  = 24.0      # 垂直步长 (m)
 
 # ---------------------------------
 # 时间步进参数
 # ---------------------------------
-NT = 2000          # 总时间步数
-DT = 0.001         # 时间步长 (s)
-NT_SNAPSHOT = 50   # 波场快照的保存间隔
+NT           = 2000         # 时间步数（你可调整）
+DT           = 0.001        # 时间步长 (s)（你可调整）
+NT_SNAPSHOT  = 50           # 波场快照保存间隔
 
 # ---------------------------------
-# 震源和检波器参数
+# 震源和检波器参数（基于 Runfile.key）
 # ---------------------------------
-F0_OBS = 10.0        # 生成观测数据的中心频率 (Hz)
-F0_INV = 8.0         # 用于反演的平滑子波中心频率 (Hz)
-
-N_SOURCES = 60       # 震源总数
-SOURCE_DEPTH_Z = 10   # 震源深度 (z 索引)
-SOURCE_INTERVAL_X = 70 # 震源 x 方向间距（网格索引）
-SOURCE_START_X = 5     # 第一个震源 x 索引
-
-N_RECEIVERS = 600     # 检波器总数
-RECEIVER_DEPTH_Z = 10 # 检波器深度 (z 索引)
-RECEIVER_START_X = 0  # 第一个检波器 x 索引
+N_SOURCES        = 15        # 炮数
+N_RECEIVERS      = 371       # 每炮接收器数
+SOURCE_DEPTH_Z   = 10        # 震源深度 (z 索引)
+SOURCE_INTERVAL_X= 70        # 水平间距 (网格索引)（可调）
+SOURCE_START_X   = 5         # 第一个震源 x 索引
+RECEIVER_DEPTH_Z = 10        # 检波器深度 (z 索引)
+RECEIVER_START_X = 0         # 第一个检波器 x 索引
 
 # ---------------------------------
-# FWI 反演参数
+# 子波与反演控制参数
 # ---------------------------------
-FREQ_BANDS = [
-    (2.0, 5.0),
-    (4.0, 8.0),
-    (7.0, 12.0),
-    (10.0, 15.0)
-]
-N_ITER_PER_BAND = 15  # 每个频段迭代次数
+F0_OBS         = 10.0   # 生成观测子波中心频率 (Hz)
+F0_INV         = 8.0    # 反演使用子波中心频率 (Hz)
 
-OBS_NOISE_LEVEL = 0.05   # 观测数据噪声水平（相对最大振幅）
+FREQ_BANDS     = [
+    (3.0, 3.9),
+    (4.5, 5.2),
+    (6.0, 6.0)
+]                       # 基于 Runfile.key 频率段（可扩展）
 
-N_SUPERSHOTS = 8         # 超源数（源压缩 Sketching）
+N_ITER_PER_BAND= 20      # 每个频段迭代次数
 
-ADAM_LR = 1.0e2          # Adam 学习率
-ADAM_BETA1 = 0.9
-ADAM_BETA2 = 0.999
+OBS_NOISE_LEVEL = 0.05   # 观测数据噪声水平（比例）
 
-REG_WEIGHT_TV = 1e-4     # TV 正则化权重
+N_SUPERSHOTS    = 8      # 超源数（源压缩）
+
+ADAM_LR         = 1.0e2  # Adam 学习率
+ADAM_BETA1      = 0.9
+ADAM_BETA2      = 0.999
+
+REG_WEIGHT_TV   = 1e-4   # TV 正则化权重
 
 # ---------------------------------
-# 波动方程边界
+# 边界及吸收层参数
 # ---------------------------------
-N_PML = 20   # PML 吸收边界层数
+N_PML = 20                # 吸收边界层数

@@ -4,8 +4,111 @@ import numpy as np
 import config as cfg
 from scipy.ndimage import gaussian_filter
 from scipy.signal import butter, filtfilt
+import os, glob, numpy as np
 import segyio
 
+def _find_one(dirpath, patterns):
+    for p in patterns:
+        hits = glob.glob(os.path.join(dirpath, p))
+        if hits:
+            return hits[0]
+    return None
+
+def autodiscover_dataset(data_dir):
+    """在 data_dir 中自动找到关键文件路径"""
+    true_vp  = _find_one(data_dir, ["Marm2D-TrueVp.sgy", "*True*Vp*.sgy"])
+    start_vp = _find_one(data_dir, ["Marm2D-StartVp.sgy", "*Start*Vp*.sgy"])
+    syn_sgy  = _find_one(data_dir, ["Marm2D-Synthetic.sgy", "*Synthetic*.sgy"])
+    run_key  = _find_one(data_dir, ["Marm2D-Runfile.key", "*.key"])
+    return {"true_vp": true_vp, "start_vp": start_vp, "synthetic": syn_sgy, "runfile": run_key}
+
+# 在 data_utils.py 中新增或替换以下两个函数
+
+import os
+import numpy as np
+import segyio
+
+def load_velocity_sgy(path, reshape_to=None):
+    """
+    从 2D SEGY 文件加载速度模型。
+    假设 trace 数 = nx, sample 数 = nz（或反之），并返回形状 (nz, nx) 的 numpy 数组。
+    参数:
+      path        – .sgy 文件路径
+      reshape_to  – tuple (nz, nx)，若知道目标维度可传入
+    返回:
+      v_np        – numpy.float32 型，形状 (nz, nx)
+    """
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"速度模型文件未找到: {path}")
+    with segyio.open(path, "r", ignore_geometry=True) as f:
+        ntraces = f.tracecount
+        nsamp   = f.samples.size
+        arr = np.stack([f.trace[i] for i in range(ntraces)], axis=1)  # shape: (nsamp, ntraces)
+    arr = arr.astype(np.float32)
+    if reshape_to is not None:
+        nz, nx = reshape_to
+        if nz*nx != arr.shape[0]*arr.shape[1]:
+            raise ValueError(f"指定 reshape_to={reshape_to} 与实际数据尺寸 {arr.shape} 不匹配")
+        arr = arr.reshape((nz, nx))
+    else:
+        # 默认： 转置为 (nz, nx)
+        arr = arr.T  # shape now: (ntraces, nsamp) = (nx, nz)
+        # 若你更习惯 (nz, nx)，可转置
+        arr = arr.T  # (nz, nx)
+    return arr
+
+def load_synthetic_sgy(path, n_shots=None, n_receivers=None, nt=None):
+    """
+    从合成地震 SEGY 文件加载观测数据。
+    假设 trace 数 = n_shots * n_receivers, 每 trace 有 nt 样本。
+    返回 numpy 数组形状 (nt, n_receivers, n_shots)
+    参数:
+      path        – .sgy 文件路径
+      n_shots     – 炮数，如果已知可传入
+      n_receivers – 接收器数，如果已知可传入
+      nt          – 时间样本数，如果想核验可传入
+    返回:
+      d_obs_np    – numpy.float32 型, shape (nt, n_receivers, n_shots)
+    """
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"合成数据文件未找到: {path}")
+    with segyio.open(path, "r", ignore_geometry=True) as f:
+        ntraces = f.tracecount
+        nsamp   = f.samples.size
+        # 读取所有 trace
+        data = np.stack([f.trace[i] for i in range(ntraces)], axis=1)  # shape (nsamp, ntraces)
+    data = data.astype(np.float32)
+    if nt is not None and nsamp != nt:
+        raise ValueError(f"传入 nt={nt} 与实际样本数 {nsamp} 不匹配")
+    # 如果 n_shots, n_receivers 知道，可 reshape
+    if n_shots is not None and n_receivers is not None:
+        if n_shots * n_receivers != ntraces:
+            raise ValueError(f"n_shots * n_receivers = {n_shots * n_receivers} 不等于实际 trace 数 {ntraces}")
+        d_obs_np = data.reshape((nsamp, n_receivers, n_shots))
+    else:
+        # 若未传入分割参数，尝试按合理默认推断
+        # 假设 n_shots = 1，所有 trace 为一个炮次
+        d_obs_np = data.reshape((nsamp, ntraces, 1))
+    return d_obs_np
+
+def read_key(path):
+    params = {}
+    if path and os.path.isfile(path):
+        with open(path) as f:
+            for ln in f:
+                if "=" in ln:
+                    k, v = ln.split("=", 1)
+                    k = k.strip(); v = v.strip()
+                    # 尝试转数字
+                    try:
+                        if "." in v:
+                            v = float(v)
+                        else:
+                            v = int(v)
+                    except:
+                        pass
+                    params[k] = v
+    return params
 def _load_sgy_file(path):
     """
     内部函数：加载 SEG-Y 文件并返回 numpy 数组

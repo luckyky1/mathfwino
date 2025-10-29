@@ -1,0 +1,13 @@
+CuPy 导入成功，将使用 GPU 加速。
+发现数据： {'true_vp': '../fwi_exercise_data/Marm2D-TrueVp.sgy', 'start_vp': '../fwi_exercise_data/Marm2D-StartVp.sgy', 'synthetic': '../fwi_exercise_data/Marm2D-Synthetic.sgy', 'runfile': '../fwi_exercise_data/Marm2D-Runfile.key'}
+Traceback (most recent call last):
+  File "/root/autodl-tmp/mathfwino/main.py", line 20, in <module>
+    with segyio.open(cfg.MODEL_PATH, "r") as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/miniconda3/envs/fwi_env/lib/python3.11/site-packages/segyio/open.py", line 192, in open
+    return infer_geometry(f, metrics, int(iline), int(xline), strict)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/miniconda3/envs/fwi_env/lib/python3.11/site-packages/segyio/open.py", line 7, in infer_geometry
+    cube_metrics = f.xfd.cube_metrics(iline, xline)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: unable to find sorting.Check iline, (189) and xline (193) in case you are sure the file is a 3D sorted volume
